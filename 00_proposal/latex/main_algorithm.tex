@@ -1,0 +1,99 @@
+\documentclass{IEEEtran}
+\usepackage{amsmath}
+\usepackage{hyperref}
+\usepackage{titlesec}
+\setlength{\parskip}{0.5ex}
+\titlespacing*{\section}{0pt}{1ex}{0.5ex}
+\titlespacing*{\subsection}{0pt}{0.1ex}{0.5ex}
+
+\title{Temporal Change-Point Detection for Longitudinal T-Cell Receptor Clonotype Data}
+\author{Group 9}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Longitudinal T-cell receptor (TCR) sequencing can reveal how immune-cell clones expand, contract, and persist after infection, vaccination, or cancer treatment. However, observed counts are affected by sampling variation and incomplete detection. We propose a temporal segmentation method that combines repeated clonotype counts, identifies statistically supported changes in relative abundance, and estimates the sampling intervals in which they occur. The method uses a piecewise-constant frequency model, binomial likelihood scoring, and dynamic programming. We will evaluate it using simulated and public longitudinal data, and compare it with fold-change and pairwise-comparison brute force baselines.
+\end{abstract}
+
+\section{Survey of Background Literature}
+\subsection{Overview}
+
+Understanding how T-cell populations change over time is important for studying immune responses to infection, vaccination, and cancer treatment. Individual T-cell clones may expand, contract, or persist, providing a record of these responses. Sequencing observes only a fraction of the underlying population, however, so apparent changes may result from sampling variation and an undetected clone may still be present. This project will develop and benchmark an algorithm that combines observations from multiple time points. It will identify supported changes in clone relative abundance and estimate when they occurred. By separating temporal changes from sampling noise, the method aims to support more reliable interpretation of immune-monitoring data in vaccine and immunotherapy research.
+
+\subsection{Background}
+
+T-cell receptors (TCRs) recognize antigens presented by major histocompatibility complex molecules, while their diverse sequences provide markers for tracking T-cell clonotypes \cite{Pai2021}. In this project, a clonotype is defined within each subject by its exact complementarity-determining region 3 (CDR3) nucleotide sequence together with consistent V and J gene annotations, rather than by amino-acid sequence alone. High-throughput sequencing measures clonotype abundance, and repeated sampling makes it possible to study expansion, contraction, and persistence \cite{Rosati2017}. Longitudinal TCR tracking has been used in personalized cancer vaccination studies; for example, CloneTrack was used to identify treatment-expanded clones \cite{Rojas2023}.
+
+Interpretation of these trajectories must account for sampling depth and incomplete detection. A sampled zero does not establish biological absence and must be distinguished from a missing sample. TCR frequencies are also compositional: expansion of one clone can reduce the relative abundance of others without reducing their absolute numbers. Fold-change thresholds can be unstable at low counts, while pairwise comparisons do not model the whole trajectory jointly. We therefore use a piecewise-constant frequency model and dynamic programming to identify changes between relatively stable intervals. Simulations under a constant-frequency null model will assess evidence for change and test whether combining observations improves detection of sustained responses, including responses from clones already present before stimulation.
+
+\subsection{Relevance and Impact}
+
+Longitudinal TCR sequencing is used to monitor vaccines and cancer immunotherapy \cite{Rojas2023}, but analyses that compare only two time points have important limitations. Low counts make fold changes unstable, and using only pairs of samples discards information about whether a change is sustained. Such analyses can also miss clones that were present before stimulation and then expanded gradually. A method that uses the full trajectory and accounts for sampling error is therefore needed.
+
+This project will identify which clones show supported changes in relative abundance, the sampling intervals in which these changes occur, their magnitudes, and whether they persist, decline, or recur. We will compare the multi-time-point approach with fold-change thresholds and paired comparisons across different sampling depths and clone abundances. This can reduce false positives when identifying candidate responding clones in vaccine and cancer immunotherapy research.
+
+The biological questions are practical: when response clones expand, how long they persist, and whether they respond again are relevant to evaluating vaccine-induced immune responses and designing dosing schedules. The method reports changes in clone proportions, not absolute cell counts. A zero count is treated as a possible sampling outcome rather than proof of disappearance. Similarly, changes close in time to treatment do not establish treatment causation or antigen specificity. With widely spaced samples, the method reports the interval containing a change rather than an exact onset date.
+
+\section{Proposed Methodology}
+
+The goal of this algorithm is to find the change points that make the observations within each group most likely to come from one stage, while avoiding too many groups. Because the data form a time series, the problem can be expressed as follows: given an ordered series and a cost function, find the segmentation that minimizes the global cost. Dynamic programming is suitable because the best global solution can be separated into a sum of locally optimal solutions.
+
+Following the project guidance, we use binomial likelihood to score how likely the observations in a segment are under one clone frequency. If the number of segments is not limited, the best solution would always be one observation per group. We therefore add a penalty term to limit the number of groups. Here, $\lambda$ is a fixed penalty for introducing an additional segment.
+
+For each time point $t$, we consider every possible starting point $s$ of the final segment. If the final segment starts at $s$ and ends at $t$, the total cost consists of the optimal segmentation cost before $s$, the cost of the final segment, and the penalty:
+\[
+DP[t]=\min_{0\leq s<t}\left\{DP[s]+C(s,t)+\lambda\right\}.
+\]
+The array $\operatorname{prev}(t)$ records the start of the segment that attains this minimum. After calculating $DP[T]$, backtracking from $T$ through $\operatorname{prev}$ recovers the optimal segment boundaries, which are the estimated change points. With precomputed cumulative counts and sampling depths, each segment score can be calculated efficiently, giving $O(T^2)$ time complexity for each clone.
+
+\subsection{Discussion of Cost and Penalty}
+
+The fixed $\lambda$ penalty is independent of the original distribution of a dataset, so it may not adapt well to every dataset. The current cost function is also an initial design rather than a claim of the best possible model. Further group discussion is needed to decide an appropriate cost function and a strategy for choosing $\lambda$, using simulated and real data to assess their effects.
+
+\subsection{Benchmark Strategy}
+
+We will use simulated trajectories with known change points to evaluate the method. For small numbers of time points, brute-force enumeration of possible segmentations will verify that the dynamic-programming implementation reaches the same optimum, while runtime comparisons will show the computational advantage of dynamic programming as the number of time points increases. We will also compare different cost functions and $\lambda$ strategies as a sensitivity analysis. Fold-change thresholds and pairwise binomial comparisons will provide simple baselines that do not integrate the full trajectory. Evaluation will include runtime, precision, recall, F1 score, false-positive rate for stable clones, and the distance between estimated and true change points, allowing a small tolerance in time points. For real data, where the true change points are unknown, we will report the detected trajectories and compare their outputs with those of the baselines rather than claim a known accuracy.
+
+\section{Research Plan}
+\subsection{Objectives}
+
+Our long-term goal is a statistically supported framework for detecting genuine temporal changes in TCR clonotype abundance from longitudinal sequencing, distinguishing real expansions and contractions from sampling noise and incomplete detection. Short-term, we aim to build a piecewise-constant frequency model with a dynamic-programming change-point detector, a simulator with known ground truth (including the compositional scenario where expansion of one clone reduces the relative abundance of others), a significance-calibration procedure, and a benchmark against fold-change thresholds and pairwise comparisons across different sampling depths and clone abundances, demonstrated on the public longitudinal data of subject CTMS1 (GSE222011; \cite{Rojas2023}).
+
+\subsection{Plan and Responsibilities}
+
+The project proceeds in four overlapping stages. First, we define input/output schemas and module interfaces so that simulation, preprocessing, algorithm, statistics, and benchmarking can be developed in parallel. Second, we build the simulation engine and the real-data preprocessing pipeline. Third, all five members jointly design and implement the core dynamic-programming change-point algorithm. Fourth, we calibrate statistical significance, report changes in clone proportions together with the sampling interval containing each change (not absolute cell counts or exact onset dates), run the benchmark against baselines, and apply the pipeline to CTMS1.
+
+Yu Chenzi --- overall coordination, data preprocessing, and design of interfaces between modules.
+
+Song Ziyang --- handling of the real dataset.
+
+Wang Jiayi --- design of the simulated data.
+
+Li Yue --- statistical analysis and significance calibration.
+
+Cheng Xinyi --- benchmarking against baseline methods.
+
+Algorithm design --- shared by all five members.
+
+\subsection{Dissemination}
+
+We will release documented command-line-executable code, a README, and example outputs for simulated and CTMS1 data alongside the group presentation and individual reports. The resulting pipeline should be rerunnable on other longitudinal TCR datasets.
+
+\section{Resources}
+
+The main real-data resource is the public longitudinal TCR sequencing dataset for subject CTMS1 from GSE222011 \cite{Rojas2023}. The pipeline input will consist of clonotype count tables, sampling times, subject identifiers, and sample totals. Simulated datasets will provide known change points and controlled sampling depths for calibration and benchmarking.
+
+\begin{thebibliography}{9}
+\bibitem{Pai2021}
+J. A. Pai and A. T. Satpathy, High-throughput and single-cell T cell receptor sequencing technologies, \emph{Nature Methods}, vol. 18, no. 8, pp. 881--892, 2021. doi: \href{https://doi.org/10.1038/s41592-021-01201-8}{10.1038/s41592-021-01201-8}.
+
+\bibitem{Rosati2017}
+E. Rosati \emph{et al.}, Overview of methodologies for T-cell receptor repertoire analysis, \emph{BMC Biotechnology}, vol. 17, no. 1, p. 61, 2017. doi: \href{https://doi.org/10.1186/s12896-017-0379-9}{10.1186/s12896-017-0379-9}.
+
+\bibitem{Rojas2023}
+L. A. Rojas \emph{et al.}, Personalized RNA neoantigen vaccines stimulate T cells in pancreatic cancer, \emph{Nature}, vol. 618, no. 7963, pp. 144--150, 2023. doi: \href{https://doi.org/10.1038/s41586-023-06063-y}{10.1038/s41586-023-06063-y}.
+\end{thebibliography}
+
+\end{document}

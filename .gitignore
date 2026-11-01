@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Local data and generated results
+01_project/data/raw/
+01_project/data/processed/
+01_project/results/
+
+# LaTeX build outputs
+*.aux
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.pdf
+*.synctex.gz
+
+# System files
+.DS_Store
+Thumbs.db
