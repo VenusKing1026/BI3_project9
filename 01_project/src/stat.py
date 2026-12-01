@@ -45,13 +45,14 @@ def fisher_p_values(counts, totals, positions):
     the change point.
 
     Example:
-        positions = [3, 5]
-        Segment 1: visits 1-3
-        Segment 2: visit 4
-        Segment 3: visits 5-6
+    positions = [3, 5]
 
-        Test 1: Segment 1 vs Segment 2
-        Test 2: Segment 2 vs Segment 3
+    Segment 1: visits 1-3
+    Segment 2: visits 4-5
+    Segment 3: visit 6
+
+    Test 1: Segment 1 vs Segment 2
+    Test 2: Segment 2 vs Segment 3
     """
 
     T = len(counts)
