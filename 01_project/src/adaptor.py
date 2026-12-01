@@ -17,7 +17,8 @@ def iter_clonotype_series(
 
     Pass a directory containing samples.tsv and clonotype_counts.tsv.
     Each frame contains sampled visits in visit order, with zero counts
-    retained and original visit numbers preserved.
+    retained and original visit numbers preserved. Its planned_visits attribute
+    includes missing visits.
     """
     dataset_dir = Path(dataset_dir)
     visits = pd.read_csv(
@@ -31,6 +32,7 @@ def iter_clonotype_series(
         dtype={"sample_id": str, **dict.fromkeys(CLONOTYPE_COLUMNS, str), "count": "int64"},
     )
 
+    planned_visits = visits.groupby("subject_id", sort=False).size().to_dict()
     sampled_visits = visits.loc[visits["status"].eq("sampled")]
     observations = counts.merge(
         sampled_visits, on="sample_id", how="inner", validate="many_to_one"
@@ -39,4 +41,6 @@ def iter_clonotype_series(
 
     group_columns = ["subject_id", *CLONOTYPE_COLUMNS]
     for key, series in observations.groupby(group_columns, sort=False):
-        yield key, series[SERIES_COLUMNS].reset_index(drop=True)
+        series = series[SERIES_COLUMNS].reset_index(drop=True)
+        series.attrs["planned_visits"] = planned_visits[key[0]]
+        yield key, series

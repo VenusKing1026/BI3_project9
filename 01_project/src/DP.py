@@ -1,18 +1,18 @@
-from collections.abc import Callable
+from collections.abc import Callable, Sized
 from math import isfinite
-
-import pandas as pd
 
 
 class DynamicProgramme:
     @staticmethod
     def find_change_point(
-        tcr: pd.DataFrame,
-        segment_cost: Callable[[pd.DataFrame, int, int], float],
+        tcr: Sized,
+        segment_cost: Callable[[Sized, int, int], float],
         *,
-        penalty: float,
+        penalty: float | Callable[[], float],
     ) -> list[int]:
-        """Return zero-based change-point positions for one time-sorted clonotype."""
+        """Return zero-based boundaries using a constant cost per change point."""
+        if callable(penalty):
+            penalty = penalty()
         if not isfinite(penalty) or penalty < 0:
             raise ValueError("penalty must be finite and nonnegative")
         n = len(tcr)

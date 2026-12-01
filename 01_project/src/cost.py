@@ -40,18 +40,13 @@ def segment_cost(tcr: pd.DataFrame, start: int, end: int) -> float:
     # Calculate pooled count and total sequencing depth.
     K = counts.sum()
     N = depths.sum()
+    return pooled_binomial_cost(K, N)
 
-    # Maximum likelihood estimate of the binomial probability.
-    theta = K / N
 
-    # Boundary cases: theta = 0 or theta = 1.
-    if theta == 0 or theta == 1:
+def pooled_binomial_cost(count, total):
+    """Return the binomial cost at the pooled maximum-likelihood frequency."""
+    if count == 0 or count == total:
         return 0.0
 
-    # Pooled binomial negative log-likelihood.
-    cost = -(
-        K * math.log(theta)
-        + (N - K) * math.log(1 - theta)
-    )
-
-    return cost
+    frequency = count / total
+    return -(count * math.log(frequency) + (total - count) * math.log(1 - frequency))
