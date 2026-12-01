@@ -1,19 +1,24 @@
+from collections.abc import Callable
+from math import isfinite
+
 import pandas as pd
-from cost import segment_cost
-from penalty import get_penalty
 
 
 class DynamicProgramme:
     @staticmethod
-    def find_change_point(tcr: pd.DataFrame) -> list[int]:
+    def find_change_point(
+        tcr: pd.DataFrame,
+        segment_cost: Callable[[pd.DataFrame, int, int], float],
+        *,
+        penalty: float,
+    ) -> list[int]:
         """Return zero-based change-point positions for one time-sorted clonotype."""
+        if not isfinite(penalty) or penalty < 0:
+            raise ValueError("penalty must be finite and nonnegative")
         n = len(tcr)
 
         if n <= 1:
             return []
-
-        #initialize penalty
-        penalty=-5
 
         dp = [float("inf")] * (n + 1)
         prev = [0] * (n + 1)
@@ -21,13 +26,7 @@ class DynamicProgramme:
 
         for end in range(1, n + 1):
             for start in range(end):
-                # get tmp seg_cost and penalty
-                cost = segment_cost(tcr, start, end)
-                tmp_seg=get_seg(end,start,prev)
-
-                candidate = dp[start] + cost + get_penalty(tmp_seg,tcr)
-
-                # if better
+                candidate = dp[start] + segment_cost(tcr, start, end) + penalty
                 if candidate < dp[end]:
                     dp[end] = candidate
                     prev[end] = start
@@ -40,14 +39,3 @@ class DynamicProgramme:
 
         change_points.reverse()
         return change_points
-    
-    def get_seg(end: int, start: int, prev: list[int]) -> list[tuple[int, int]]:
-        segments = [(start, end)]
-
-        while start > 0:
-            end = start
-            start = prev[end]
-            segments.append((start, end))
-
-        segments.reverse()
-        return segments
