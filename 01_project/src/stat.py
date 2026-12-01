@@ -24,19 +24,68 @@ def point_gains(positions, length, interval_cost):
 
 
 def fisher_p_values(counts, totals, positions):
-    """Test adjacent segments and account for every possible boundary triple."""
-    boundaries = [0, *positions, len(counts)]
-    comparisons = comb(len(counts) + 1, 3)
+    """
+    Perform one Fisher's exact test for each detected change point.
+
+    Each test compares the two adjacent segments surrounding
+    the change point.
+
+    Example:
+        positions = [3, 5]
+        Segment 1: visits 1-3
+        Segment 2: visit 4
+        Segment 3: visits 5-6
+
+        Test 1: Segment 1 vs Segment 2
+        Test 2: Segment 2 vs Segment 3
+    """
+
+    T = len(counts)
+
+    if len(totals) != T:
+        raise ValueError("counts and totals must have the same length.")
+
+    positions = sorted(positions)
+
+    boundaries = [0] + positions + [T]
+
     p_values = []
-    for left, point, right in zip(boundaries, boundaries[1:], boundaries[2:]):
+
+    for i in range(len(positions)):
+
+        # Segment immediately before the change point.
+        left = boundaries[i]
+        point = boundaries[i + 1]
+
+        # Segment immediately after the change point.
+        right = boundaries[i + 2]
+
+        # Aggregate target clonotype counts.
         left_count = sum(counts[left:point])
         right_count = sum(counts[point:right])
+
+        # Aggregate sequencing depths.
+        left_total = sum(totals[left:point])
+        right_total = sum(totals[point:right])
+
+        # Counts of all other clonotypes.
+        left_other = left_total - left_count
+        right_other = right_total - right_count
+
+        # Construct the 2 x 2 contingency table.
         table = [
-            [left_count, sum(totals[left:point]) - left_count],
-            [right_count, sum(totals[point:right]) - right_count],
+            [left_count, left_other],
+            [right_count, right_other]
         ]
-        raw = fisher_exact(table, alternative="two-sided").pvalue
-        p_values.append(min(1.0, comparisons * raw))
+
+        # Perform two-sided Fisher's exact test.
+        p_value = fisher_exact(
+            table,
+            alternative="two-sided"
+        ).pvalue
+
+        p_values.append(p_value)
+
     return p_values
 
 
