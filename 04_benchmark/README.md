@@ -61,3 +61,13 @@ python -m 04_benchmark.run_benchmark --zip-input 01_project/data/example/simulat
 - clonetrack_style 使用各随访相对基线的最小原始双侧 Fisher p。采用团队 CloneTrack 快照的二倍扩增筛选与基线深度缩放。无证据的 p=1 不参与判阳。上游校正版本需要在 Python 路径上另行提供 CloneTrack 源码快照，可通过 --methods clonetrack 单独运行。
 - fold_change 沿用持续两次随访的分数及至少两倍的门槛。每个方法都在纯零假设训练对象上针对 5% 逐克隆 FPR 单独选阈值。正证据边界同分使用冻结的概率及以方法、对象、克隆为键的 SHA-256 决策；tuning_fpr 和 held_out_mean_null_fpr 是实际观测值。这里没有对这些调用作跨克隆 FDR 控制。
 - 主检测终点沿用既有代码的 sustained_up。其他轨迹即使有真实变化，也计入该特定终点的负类。全恒定对象用于报告零假设 FPR。preexisting_positive 和 preexisting_tp 只统计模拟基线真实频率大于零的持续扩增克隆。
+
+## 从团队 DP 切点 CSV 运行 benchmark
+
+```powershell
+python -m 04_benchmark.csv_benchmark train_dp.csv PATH_TO_TEAM_SIMULATION.zip 04_benchmark/results/train_dp_validation.csv
+```
+
+CSV 提供固定 penalty 下的全部预测切点。运行时按 subject 和 clonotype 合并切点，并从完整 train manifest 与 truth 恢复分母。假定输入覆盖整个 split，缺行表示无预测切点。原始计数只用于 Fold change 与 CloneTrack-style 打分。DP 预测无需重新拟合。以 dev 的两个纯 null 场景测得的 DP FPR 为基准校准两条 baseline，冻结后对 validation 分场景汇总。阳性真值为 sustained_up，跨场景共享 pair_id 的记录应当作配对数据。旧的 run_benchmark 入口可用于复现历史拟合实验。
+
+运行前将 PATH_TO_TEAM_SIMULATION.zip 替换为本地团队模拟数据包路径。
