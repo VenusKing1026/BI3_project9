@@ -1,5 +1,7 @@
 """Run the available benchmark methods on prepared tuning and held-out cohorts."""
 import argparse
+from hashlib import sha256
+from math import inf, nextafter
 from importlib.metadata import PackageNotFoundError, version
 import json
 from pathlib import Path
@@ -8,7 +10,8 @@ from collections import Counter
 
 from .brute_force import optimal_partitions
 from .calibrate import calibrate_threshold, predict
-from .clonetrack_adapter import clonetrack_pvalues
+from .clonetrack_adapter import clonetrack_pvalues, clonetrack_style
+from .team_dp import dp_scores
 from .evaluate import detection_metrics, precision_recall, summarize_replicates
 from .fold_change import fold_change
 
@@ -27,12 +30,17 @@ def _clone_scores(repertoire):
 
 
 METHODS = {
+    "dp": (dp_scores, True, lambda score: score > 0),
+    "clonetrack_style": (clonetrack_style, False, lambda p: p < 1),
     "fold_change": (_fold_scores, True, lambda score: score >= 2),
     "clonetrack": (_clone_scores, False, lambda score: score < 1),
 }
 
 
-def run_available(tuning, held_out, *, methods=METHODS, target_fpr=0.05):
+PRIMARY = {key: METHODS[key] for key in ("dp", "fold_change", "clonetrack_style")}
+
+
+def run_available(tuning, held_out, *, methods=PRIMARY, target_fpr=0.05):
     """Evaluate on disjoint repertoires already normalized and ordered by time."""
     tuning, held_out = tuple(tuning), tuple(held_out)
     ids = [row["replicate_id"] for row in (*tuning, *held_out)]
@@ -53,8 +61,10 @@ def run_available(tuning, held_out, *, methods=METHODS, target_fpr=0.05):
             return [scores[clone] for clone in row["labels"]]
 
         null_scores, weights = [], []
+        calibration_rows = []
         for row in null:
             scores = aligned(row)
+            calibration_rows.append((row, scores))
             null_scores.extend(scores)
             pair = row.get("pair_id", row["replicate_id"])
             weights.extend([1 / (len(scores) * pair_sizes[pair])] * len(scores))
@@ -62,16 +72,37 @@ def run_available(tuning, held_out, *, methods=METHODS, target_fpr=0.05):
             null_scores, target=target_fpr, higher_is_positive=higher,
             eligible=map(allowed, null_scores), weights=weights
         )
+        tie_probability = 1.0
+        if name in PRIMARY and threshold is not None:
+            boundary = nextafter(threshold, -inf if higher else inf)
+            total = sum(weights)
+            tie_mass = sum(w for score, w in zip(null_scores, weights) if score == boundary) / total
+            tie_probability = min(1.0, max(0.0, (target_fpr - tuning_fpr) / tie_mass))
+            threshold = boundary
+        def call(score, record, clone):
+            if score == threshold and tie_probability < 1 and allowed(score):
+                key = repr((name, record["replicate_id"], clone)).encode()
+                return int.from_bytes(sha256(key).digest()[:8], "big") / 2**64 < tie_probability
+            return predict(score, threshold, higher_is_positive=higher, eligible=allowed(score))
+
+        actual_tuning = sum(
+            sum(call(score, row, clone) for clone, score in zip(row["labels"], aligned_scores))
+            / (len(aligned_scores) * pair_sizes[row.get("pair_id", row["replicate_id"])])
+            for row, aligned_scores in calibration_rows
+        ) / len(pair_sizes)
         results = []
         for row in held_out:
             labels = list(row["labels"].values())
             scores = aligned(row)
-            calls = [predict(score, threshold, higher_is_positive=higher,
-                             eligible=allowed(score)) for score in scores]
+            calls = [call(score, row, clone) for clone, score in zip(row["labels"], scores)]
             _, area = precision_recall(labels, scores, higher_is_positive=higher)
             results.append(dict(replicate_id=row["replicate_id"], null=not any(labels),
                                 prevalence=sum(labels) / len(labels), auprc=area,
                                 **detection_metrics(labels, calls)))
+            if "preexisting" in row:
+                positives = [flag for clone, flag in zip(row["labels"], calls)
+                             if row["labels"][clone] and clone in row["preexisting"]]
+                results[-1].update(preexisting_tp=sum(positives), preexisting_positive=len(positives))
             if "condition" in row:
                 results[-1].update(condition=row["condition"], pair_id=row["pair_id"],
                                    null=row["condition"] in ("null_fixed", "null_ctms"))
@@ -95,7 +126,7 @@ def run_available(tuning, held_out, *, methods=METHODS, target_fpr=0.05):
         null_pair_sizes = Counter(row.get("pair_id", row["replicate_id"]) for row in null_rows)
         null_rate = sum(row["fpr"] / null_pair_sizes[row.get("pair_id", row["replicate_id"])]
                         for row in null_rows)
-        output[name] = dict(threshold=threshold, tuning_fpr=tuning_fpr,
+        output[name] = dict(threshold=threshold, tuning_fpr=actual_tuning, tie_probability=tie_probability,
                             held_out_mean_null_fpr=null_rate / len(null_pair_sizes) if null_pair_sizes else None,
                             replicates=results, summaries=summaries)
     return output
@@ -120,7 +151,7 @@ def main(argv=None):
     inputs.add_argument("--input", type=Path, help="JSON containing tuning and held_out lists")
     inputs.add_argument("--zip-input", type=Path, nargs=2, metavar=("TRAIN", "TEST"))
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--methods", nargs="+", choices=tuple(METHODS), default=list(METHODS))
+    parser.add_argument("--methods", nargs="+", choices=tuple(METHODS), default=list(PRIMARY))
     parser.add_argument("--target-fpr", type=float, default=0.05)
     args = parser.parse_args(argv)
     if args.smoke:
@@ -161,7 +192,5 @@ def main(argv=None):
         print(serialized)
 
 
-# Integration pending: add the DP scorer and oracle checks, then orchestrate
-# full timing and figures.
 if __name__ == "__main__":
     main()
