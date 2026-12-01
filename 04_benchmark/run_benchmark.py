@@ -11,9 +11,15 @@ from collections import Counter
 from .brute_force import optimal_partitions
 from .calibrate import calibrate_threshold, predict
 from .clonetrack_adapter import clonetrack_pvalues, clonetrack_style
-from .team_dp import dp_scores
 from .evaluate import detection_metrics, precision_recall, summarize_replicates
 from .fold_change import fold_change
+
+
+def dp_scores(record):
+    """Legacy refit mode, loaded only when explicitly used."""
+    from .team_dp import dp_scores as refit
+    return refit(record)
+
 
 
 def _fold_scores(repertoire):
@@ -194,3 +200,5 @@ def main(argv=None):
 
 if __name__ == "__main__":
     main()
+
+
