@@ -4,8 +4,19 @@ The train/ folder contains five tab-separated files covering eleven simulation c
 
 How the data were generated
 
-1. At each visit, the simulation assigns a true relative frequency to every clonotype. Background frequencies follow a long-tailed distribution. In the mixed conditions, 54 focal clonotypes cover six trajectories (sustained increase, sustained decrease, emergence, one-visit pulse, longer pulse, and repeated response), three reference abundance levels (approximately 0.004%, 0.022%, and 0.12%), and three effect multipliers (1.5, 2.5, and 5). For decreases, the starting frequency is divided by the multiplier. For emergence, the starting frequency is zero and the multiplier determines the post-change frequency. The mixed conditions also include 896 stable background clonotypes and 50 background clonotypes that share the remaining probability. Frequencies sum to 1 at every visit.
-2. At each sampled visit, counts are drawn jointly from a multinomial distribution using the visit's sampling depth and the true clonotype frequencies. The counts sum to the sampling depth. Depth is either fixed at 7,500 or based on the nine CTMS1 sample depths: 9,822, 7,513, 9,516, 7,961, 6,681, 2,571, 8,304, 8,473, and 7,332. The visit dates and clonotype keys are synthetic. The same clonotype key can appear in multiple subjects, so track clonotypes within each subject.
+1. Build the true clonotype trajectories. Each mixed repertoire contains 54 focal clonotypes, one for each combination of six trajectories, three reference abundance levels (0.004%, 0.022%, and 0.12%), and three effect multipliers (1.5, 2.5, and 5). For each focal clone, multiply its reference abundance by a random factor drawn uniformly from 0.85 to 1.15. Call the resulting frequency b and the effect multiplier m.
+
+   Focal trajectories by planned visit:
+   - Sustained expansion: b at visits 1–4 and b × m at visits 5–9.
+   - Sustained contraction: b at visits 1–4 and b / m at visits 5–9.
+   - Emergence: zero at visits 1–4 and b × m at visits 5–9.
+   - One-visit pulse: b × m at visit 5 and b at all other visits.
+   - Longer pulse: b × m at visits 3–6 and b at all other visits.
+   - Repeated expansion: b × m at visits 3–4 and 8–9, and b at all other visits.
+
+   Background weights come from a log-normal distribution. The 896 stable background clones divide 70% of the repertoire in proportion to their weights, with each frequency held constant across visits. At each visit, the 50 balancing background clones divide the frequency remaining after accounting for the stable and focal clones. Each balancing clone receives a fixed share of that remainder, so its relative frequency can change as the focal clones expand or contract. Frequencies sum to 100% at every visit.
+
+2. At each sampled visit, counts are drawn jointly from a multinomial distribution using the visit's sampling depth and the true clonotype frequencies. The counts sum to the sampling depth. Depth is either fixed at 7,500 or equal to the numbers of cells retained after preprocessing the nine real CTMS1 visits: 9,822, 7,513, 9,516, 7,961, 6,681, 2,571, 8,304, 8,473, and 7,332. CTMS1 supplies these nine depth values. The reference abundances, effect multipliers, response timing, visit dates, and clonotype keys are set by the simulation. The same clonotype key can appear in multiple subjects, so track clonotypes within each subject.
 3. In the missing-visit conditions, the designated visits are removed from the observed counts. Those visits remain in the sample and truth tables. A count of 0 means that a clonotype was undetected in a sampled visit. A missing visit has sample_total = NA and no count rows.
 
 Simulation conditions
