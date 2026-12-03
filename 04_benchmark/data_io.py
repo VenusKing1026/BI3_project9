@@ -33,6 +33,7 @@ def read_cohort(path, split):
                 continue
             record = cohort[row["subject_id"]]
             counts = {}
+            record.setdefault("observed_visits", []).append(int(row["visit_order"]))
             samples[row["sample_id"]] = counts
             record["sample_counts"].append(counts)
             record["sample_totals"].append(int(row["sample_total"]))
@@ -64,7 +65,7 @@ def read_cohort(path, split):
 def read_dp_calls(predictions, cohort, filters):
     """Read candidate cuts and return clone-level calls and the fixed penalty."""
     by_id = {row["replicate_id"]: row for row in cohort}
-    called = defaultdict(set)
+    called = defaultdict(dict)
     penalties = set()
     seen = set()
     with open(predictions, encoding="utf-8-sig", newline="") as source:
@@ -86,7 +87,27 @@ def read_dp_calls(predictions, cohort, filters):
                     raise ValueError(f"Invalid {correction} p-value for {key}")
                 if p_value > alpha:
                     continue
-            called[subject].add(clone)
+            visit = int(cut["right_visit"])
+            called[subject][clone] = min(visit, called[subject].get(clone, visit))
     if len(penalties) != 1:
         raise ValueError("Expected a single fixed penalty in the prediction file")
     return called, penalties.pop()
+
+
+def read_truth_visits(path):
+    """Read the first observable change from the optional localization truth table."""
+    with ZipFile(path) as archive:
+        for name in ("change_points.tsv", "simulated data/train/change_points.tsv"):
+            if name in archive.namelist():
+                break
+        else:
+            return {}
+        visits = {}
+        with archive.open(name) as source:
+            for row in csv.DictReader(TextIOWrapper(source, encoding="utf-8-sig"), delimiter="\t"):
+                if row["status"] == "observable_net_change":
+                    clone = tuple(row[k] for k in ("cdr3_nt", "v_gene", "j_gene"))
+                    key = row["subject_id"], clone
+                    visit = int(row["right_visit"])
+                    visits[key] = min(visit, visits.get(key, visit))
+        return visits
