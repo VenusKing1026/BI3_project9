@@ -119,7 +119,7 @@ def repertoire(family, seed):
     return frequencies, labels, None
 
 def draw(freq, seed, depths, dispersed):
-    """Sample each visit using multinomial or Dirichlet-multinomial counts."""
+    """Sample each visit with sequential binomial draws, optionally overdispersed."""
     rng = np.random.default_rng(seed)
     observed = []
     for p, n in zip(freq, depths):
@@ -128,7 +128,18 @@ def draw(freq, seed, depths, dispersed):
             fluctuating = np.zeros_like(p)
             fluctuating[positive] = rng.dirichlet(p[positive] * 2000)
             p = fluctuating
-        counts = rng.multinomial(n, p)
+        # Sequential conditional binomials preserve the fixed visit total while
+        # yielding the same joint count model as multinomial sampling.
+        counts = np.zeros_like(p, dtype=int)
+        remaining = n
+        remaining_probability = 1.0
+        for i, probability in enumerate(p[:-1]):
+            conditional_probability = (probability / remaining_probability
+                                       if remaining_probability > 0 else 0.0)
+            counts[i] = rng.binomial(remaining, conditional_probability)
+            remaining -= counts[i]
+            remaining_probability -= probability
+        counts[-1] = remaining
         assert counts.sum() == n and np.all(counts[p == 0] == 0)
         observed.append(counts)
     return observed
@@ -143,7 +154,7 @@ def write_subject(w, split, subject, arm, pair, seed, draw_seed, data):
     days = IRREGULAR_DAYS if irregular else list(range(0, 63, 7))
     w["benchmark_manifest"].writerow([subject, split, name, pair, seed, draw_seed, depth_mode,
                                       ",".join(str(i+1) for i in missing),
-                                      "dirichlet_multinomial_c2000" if dispersed else "multinomial", N_CLONES])
+                                      "dirichlet_multinomial_c2000" if dispersed else "binomial_sequential", N_CLONES])
     changes = np.vstack([np.zeros(N_CLONES, dtype=bool), np.abs(np.diff(frequencies, axis=0)) > 1e-12])
     assert np.all(~changes[:, [i for i, label in enumerate(labels) if label[0] == "stable_background"]])
     usable = [i for i in range(N_VISITS) if i not in missing]
