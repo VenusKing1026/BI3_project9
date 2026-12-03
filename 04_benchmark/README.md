@@ -14,23 +14,23 @@
 
 ```bash
 python 04_benchmark/run_benchmark.py path/to/dp_candidates CTMS1_team_simulated.zip benchmark/results/batch_selection/validation.csv --bh-alpha 0.05
+python 04_benchmark/plot_results.py benchmark/results/batch_selection/dev_candidates.csv --validation-csv benchmark/results/batch_selection/validation.csv
 ```
 
 也可以直接传入已入选的预测文件：
 
-从工作区根目录运行，使用 Python 3.12、SciPy 和 Matplotlib。预测 CSV 提供候选切点，模拟 ZIP 提供完整克隆名单、真值、逐访视计数和深度。建议使用包含 `change_points.tsv` 的团队 ZIP，以便计算定位误差。
+从工作区根目录运行，使用 Python 3.12、SciPy 和 Pillow。预测 CSV 提供候选切点，模拟 ZIP 提供完整克隆名单、真值、逐访视计数和深度。建议使用包含 `change_points.tsv` 的团队 ZIP，以便计算定位误差。
 
 ```bash
 python 04_benchmark/run_benchmark.py path/to/dp_candidates/train_fisher_linear_c1.csv CTMS1_team_simulated.zip benchmark/results/dp_config_selection/fisher_linear_c1/validation.csv --bh-alpha 0.05
 ```
 
-请将命令中的候选目录和 ZIP 路径替换为实际位置。上面的命令生成结果 CSV。绘制下述 Adjacent FC 图表需要支持 adjacent_fc 与 adjacent_fc_fixed 的绘图脚本。
 
 ## 输出与指标
 
 - `validation.csv` 共 44 行，对应 4 条判定规则 × 11 个场景。包含 TP、FP、FN、TN、Recall、Precision、F1、场景内 FPR 和定位误差。汇总纯 null FPR 时合并 `null_fixed` 和 `null_ctms` 的 FP 和 TN。混合场景以 `sustained_up` 为阳性目标。
-- `validation_summary.png` 有三个面板，依次展示合并纯 null FPR、`mixed_ctms` Recall 和 Precision。固定 FC = 2 与校准版同时展示，纯 null FPR 直接标出精确百分比。
-- `validation_recall_by_scenario.png` 展示含持续扩增目标的各场景 Recall。
+- `dp_sensitivity_12_configs.png` 读取 `dev_candidates.csv`，比较 c = 0.1、1、10 下 Linear/Log × Fisher/Bootstrap 的四项指标。纯 null FPR 合并两个纯 null 场景，其余指标使用开发集 `mixed_ctms`。绘图依赖 Pillow（10.1 或更新版本）。
+- `validation_method_comparison.png` 读取 `validation.csv`，对比四种配置的纯 null FPR、Recall、Precision、F1 和定位误差。同一方法的 Precision 使用原色，F1 使用浅色。
 - 定位误差是已检出且有定位真值的目标克隆，其首次预测边界与首次真实可观测边界之间的平均绝对访视编号差。CloneTrack-style 使用首次达到阈值的随访作为检测时间代理。无可评估目标时留空。
 
 ## DP 校验与性能测量
@@ -42,4 +42,4 @@ python 04_benchmark/run_benchmark.py path/to/dp_candidates/train_fisher_linear_c
 | [data_io.py](data_io.py) | 读取预测、模拟队列与定位真值。 |
 | [benchmark_functions.py](benchmark_functions.py) | baseline 打分、阈值校准、指标、穷举与计时函数。 |
 | [run_benchmark.py](run_benchmark.py) | 加载入选的预测 CSV，运行 dev 校准、validation 比较及可选 DP 校验。 |
-| [plot_results.py](plot_results.py) | 从 validation CSV 生成两张图。 |
+| [plot_results.py](plot_results.py) | 读取 dev_candidates.csv 和 validation.csv，生成参数敏感性图和验证集方法对比图。 |
