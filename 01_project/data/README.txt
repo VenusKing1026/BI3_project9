@@ -1,6 +1,10 @@
 CTMS1 TCR Change-Point Simulation Dataset
 
-The train/ folder contains five tab-separated files covering eleven simulation conditions with 16 repeats per condition (176 simulated subjects). Each subject has 1,000 clonotypes and nine planned visits. Evaluation on observations used to select parameters measures training-set performance. For separate tuning and evaluation within train/, reserve independent simulation repeats before tuning and keep all conditions sharing a pair_id together.
+The train/ folder contains five tab-separated files covering eleven simulation conditions with 16 repeats per condition (176 simulated subjects). Each subject has 1,000 clonotypes and nine planned visits.
+
+Development and validation within train/
+
+Each condition has eight development repeats and eight validation repeats. For example, mixed_ctms contains dev_mixed_ctms_01 through dev_mixed_ctms_08 and validation_mixed_ctms_01 through validation_mixed_ctms_08. Both batches are stored in train/ and have split=train in benchmark_manifest.tsv. The subject_id prefix identifies the batch. Development and validation use the same simulation design with different random seeds. In the benchmark, the development batch is used to select the DP configuration and calibrate baseline thresholds. The validation batch is used to compare the fixed methods. When splitting the data, keep all conditions with the same pair_id together.
 
 How the data were generated
 
