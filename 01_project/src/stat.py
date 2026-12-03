@@ -5,22 +5,9 @@ import csv
 from math import comb, isfinite
 from pathlib import Path
 
-import numpy as np
 from scipy.stats import false_discovery_control, fisher_exact
 
-from pipeline import CSV_COLUMNS, add_penalty_arguments, fit_clonotype, run_pipeline
-
-
-def point_gains(positions, length, interval_cost):
-    """Measure each boundary's fit gain relative to merging its adjacent segments."""
-    boundaries = [0, *positions, length]
-    return [
-        max(0.0, interval_cost(left, right)
-            - interval_cost(left, point) - interval_cost(point, right))
-        for left, point, right in zip(boundaries, boundaries[1:], boundaries[2:])
-    ]
-
-
+from pipeline import CSV_COLUMNS, add_penalty_arguments, run_pipeline
 
 
 def fisher_p_values(counts, totals, positions):
@@ -31,7 +18,7 @@ def fisher_p_values(counts, totals, positions):
     the change point.
 
     Example:
-        positions = [3, 5]
+        positions = [3, 4]
         Segment 1: visits 1-3
         Segment 2: visit 4
         Segment 3: visits 5-6
@@ -49,6 +36,7 @@ def fisher_p_values(counts, totals, positions):
 
     boundaries = [0] + positions + [T]
 
+    comparisons = comb(T + 1, 3)
     p_values = []
 
     for i in range(len(positions)):
@@ -84,62 +72,55 @@ def fisher_p_values(counts, totals, positions):
             alternative="two-sided"
         ).pvalue
 
-        p_values.append(p_value)
+        p_values.append(min(1.0, comparisons * p_value))
 
     return p_values
 
 
-def run_statistics(dataset_dir, *, penalty, penalty_mode="fixed", draws=None, seed=0, method="bootstrap"):
-    """Return candidate rows with BH for Fisher or Holm for bootstrap."""
-    if method == "bootstrap" and (draws is None or draws < 1):
-        raise ValueError("bootstrap requires positive draws")
-    rng = np.random.default_rng(seed)
+def run_statistics(dataset_dir, *, penalty, penalty_mode="fixed"):
+    """Apply BH to all Fisher candidate points after DP search adjustment."""
+    def test_points(counts, totals, _penalty, positions, _interval_cost):
+        return fisher_p_values(counts, totals, positions)
 
-    def test_points(counts, totals, penalty, positions, interval_cost):
-        if method == "fisher":
-            return fisher_p_values(counts, totals, positions)
-        return bootstrap_p_values(
-            counts, totals, penalty, positions, interval_cost, draws=draws, rng=rng
-        )
-
-    candidates = []
-    family_size = 0
+    rows = []
     for result in run_pipeline(
         dataset_dir, penalty=penalty, penalty_mode=penalty_mode, test_points=test_points
     ):
-        family_size += 1
         points = result.pop("change_points")
-        if points:
-            candidates.append((result, points))
-
-    if method == "fisher":
-        rows = [{**result, **point} for result, points in candidates for point in points]
-        p_values = [row.pop("p_value_global_null") for row in rows]
-        for row, p_value, adjusted in zip(
-            rows, p_values, false_discovery_control(p_values, method="bh"), strict=True
-        ):
-            row["p_value_fisher_search_adjusted"] = p_value
-            row["p_value_bh"] = adjusted
-            yield row
-        return
-
-    # The smallest per-point p is the clone's maximum-statistic p.
-    # Clones with no candidates have p=1 and still count in the family.
-    order = sorted(
-        range(len(candidates)),
-        key=lambda index: min(point["p_value_global_null"] for point in candidates[index][1]),
-    )
-    previous = 0.0
-    for rank, index in enumerate(order):
-        _, points = candidates[index]
-        multiplier = family_size - rank
-        floor = previous
         for point in points:
-            scaled = multiplier * point["p_value_global_null"]
-            point["p_value_holm"] = min(1.0, max(floor, scaled))
-        previous = min(point["p_value_holm"] for point in points)
+            p_value = point.pop("p_value_global_null")
+            rows.append({**result, **point, "p_value_fisher_search_adjusted": p_value})
 
-    for result, points in candidates:
-        for point in points:
-            yield {**result, **point}
+    p_values = [row["p_value_fisher_search_adjusted"] for row in rows]
+    adjusted = false_discovery_control(p_values, method="bh")
+    for row, p_value in zip(rows, adjusted, strict=True):
+        yield {**row, "p_value_bh": p_value}
 
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("dataset_dir", type=Path)
+    add_penalty_arguments(parser)
+    parser.add_argument("--method", choices=("fisher",), default="fisher")
+    parser.add_argument("--output", type=Path, required=True, help="New .csv output file")
+    args = parser.parse_args()
+    if not isfinite(args.penalty) or args.penalty < 0:
+        parser.error("--penalty must be finite and nonnegative")
+    if args.output.suffix.lower() != ".csv":
+        parser.error("--output must end in .csv")
+    if args.output.exists():
+        parser.error("--output must be a new file")
+
+    rows = list(run_statistics(
+        args.dataset_dir, penalty=args.penalty, penalty_mode=args.penalty_mode
+    ))
+    with args.output.open("x", encoding="utf-8", newline="") as output:
+        writer = csv.DictWriter(
+            output, fieldnames=[*CSV_COLUMNS, "p_value_fisher_search_adjusted", "p_value_bh"]
+        )
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+if __name__ == "__main__":
+    main()
