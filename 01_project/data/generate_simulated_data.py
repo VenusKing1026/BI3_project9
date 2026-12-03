@@ -1,13 +1,12 @@
-"""Reproduce the published Project 9 synthetic TCR training and test tables.
+"""Reproduce the published Project 9 synthetic TCR training tables.
 
 Requires Python 3 and NumPy 2.2.4 (the version used for the published data).
 No GEO download is needed; only the nine reference sample depths are embedded.
 
 Install: python -m pip install numpy==2.2.4
 Run:     python generate_simulated_data.py --output ./simulated_data
-One set: python generate_simulated_data.py --output ./simulated_data --split test
 
-Each split contains samples.tsv, clonotype_counts.tsv, truth.tsv,
+The train/ directory contains samples.tsv, clonotype_counts.tsv, truth.tsv,
 change_points.tsv, and benchmark_manifest.tsv. Simulated clonotype keys
 are deterministic placeholders. Use subject_id as part of the clone key.
 """
@@ -29,11 +28,8 @@ N_VISITS = 9
 MASTER_SEED = 20261126
 DEPTH = [9822, 7513, 9516, 7961, 6681, 2571, 8304, 8473, 7332]
 # Historical seed batches preserve the IDs and draws of the published data.
-SEED_BATCHES = {
-    "train": ((1, "dev", 8), (2, "validation", 8)),
-    "test": ((3, "test", 20),),
-}
-EXPECTED_REPEATS = {"train": 16, "test": 20}
+SEED_BATCHES = ((1, "dev", 8), (2, "validation", 8))
+EXPECTED_REPEATS = 16
 MISSING_SEED = 20261201
 MISSING_PLANS = {
     "missing_one_varied": [(visit,) for visit in range(2, 9)],
@@ -198,14 +194,13 @@ def append_varied_missing(folder, split):
     The three source tables are read at their original length before appending
     to the same files. Each lookup selects only the original complete cases.
     """
-    repeats = EXPECTED_REPEATS[split]
-    offset = int(split == "test")
+    repeats = EXPECTED_REPEATS
     base = {r["subject_id"]: r for r in lines(folder, "benchmark_manifest") if r["condition"] == "mixed_ctms"}
     assert len(base) == repeats
     specs = defaultdict(list)
     metadata = []
     for arm_id, (condition, options) in enumerate(MISSING_PLANS.items()):
-        rng = random.Random(MISSING_SEED + offset * 100 + arm_id)
+        rng = random.Random(MISSING_SEED + arm_id)
         available = options.copy()
         rng.shuffle(available)
         assignments = (available * (repeats // len(available) + 1))[:repeats]
@@ -304,7 +299,7 @@ def write_base_tables(folder, split):
             writers[name] = csv.writer(stream, delimiter="\t", lineterminator="\n")
             writers[name].writerow(header)
 
-        for batch_id, label, repeats in SEED_BATCHES[split]:
+        for batch_id, label, repeats in SEED_BATCHES:
             for repeat in range(1, repeats + 1):
                 batch_seed = MASTER_SEED + batch_id * 1_000_000 + repeat * 1_000
                 families = {}
@@ -324,23 +319,19 @@ def write_base_tables(folder, split):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--output", type=Path, required=True, help="Directory for the generated TSVs")
-    parser.add_argument("--split", choices=("train", "test", "both"), default="both")
+    parser.add_argument("--split", choices=("train",), default="train", help="Generate the training cohort")
     args = parser.parse_args()
-
-    splits = ("train", "test") if args.split == "both" else (args.split,)
-    for split in splits:
-        if (args.output / split).exists():
-            parser.error(f"{args.output / split} already exists. Choose a fresh output directory.")
+    destination = args.output / args.split
+    if destination.exists():
+        parser.error(f"{destination} already exists. Choose a fresh output directory.")
     args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".simulation-", dir=args.output) as staging:
-        for split in splits:
-            folder = Path(staging) / split
-            folder.mkdir()
-            write_base_tables(folder, split)
-            append_varied_missing(folder, split)
-        for split in splits:
-            (Path(staging) / split).rename(args.output / split)
-            print(f"Wrote {args.output / split}")
+        folder = Path(staging) / args.split
+        folder.mkdir()
+        write_base_tables(folder, args.split)
+        append_varied_missing(folder, args.split)
+        folder.rename(destination)
+    print(f"Wrote {destination}")
 
 
 if __name__ == "__main__":

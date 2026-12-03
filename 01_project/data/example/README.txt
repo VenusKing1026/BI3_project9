@@ -1,6 +1,6 @@
 CTMS1 TCR Change-Point Simulation Dataset
 
-The train/ and test/ folders each contain five tab-separated files. Both sets cover the same eleven simulation conditions. The training set has 16 repeats per condition (176 simulated subjects), and the test set has 20 per condition (220 simulated subjects). Each simulated subject has 1,000 clonotypes and nine planned visits. Use the training set for development and parameter selection. Use the test set to evaluate the fixed analysis.
+The train/ folder contains five tab-separated files covering eleven simulation conditions with 16 repeats per condition (176 simulated subjects). Each subject has 1,000 clonotypes and nine planned visits. Evaluation on observations used to select parameters measures training-set performance. For separate tuning and evaluation within train/, reserve independent simulation repeats before tuning and keep all conditions sharing a pair_id together.
 
 How the data were generated
 
@@ -13,12 +13,12 @@ Simulation conditions
 - null_fixed / null_ctms: All clonotype frequencies stay constant, with fixed or CTMS1-based depth.
 - mixed_fixed / mixed_ctms: The same underlying mixed trajectories are sampled at fixed or CTMS1-based depth.
 - missing_one / missing_two: The mixed_ctms counts are reused with visit 5 or visits 5 and 6 removed. The one-visit pulse occurs at visit 5.
-- missing_one_varied / missing_two_varied: The mixed_ctms counts are reused with one visit (visits 2 to 8) or two consecutive visits (starting at visits 2 to 7) removed. Each position occurs as evenly as possible within each split. Assignment is shuffled with a fixed seed (20261201, with separate offsets for each split and condition). The first and last visits remain sampled. These variants assess performance across missing positions. The fixed missing conditions target the change period.
+- missing_one_varied / missing_two_varied: The mixed_ctms counts are reused with one visit (visits 2 to 8) or two consecutive visits (starting at visits 2 to 7) removed. Each position occurs as evenly as possible across repeats. Assignment is shuffled with a fixed seed (20261201, with a separate offset for each condition). The first and last visits remain sampled. These variants assess performance across missing positions. The fixed missing conditions target the change period.
 - irregular: The mixed_ctms counts are reused with unevenly spaced simulated visit days. Other conditions use seven-day intervals.
 - overdispersed: At each visit, the positive frequencies first fluctuate according to a Dirichlet draw with concentration 2,000, then counts are drawn by sequential conditional binomial sampling. Clonotypes with a true frequency of zero stay at zero.
 - compositional: One clonotype's simulated absolute cell count increases fivefold starting at visit 5. All other absolute counts stay fixed. Their relative frequencies decrease when the total increases.
 
-Files in each dataset
+Files in train/
 
 - samples.tsv: One row per planned visit. It records subject_id, sample_id, visit_order, sampling status, sample_total, and simulated_day.
 - clonotype_counts.tsv: One row per clonotype per sampled visit. Join to samples.tsv by sample_id to obtain the count and sample_total for each visit. Identify a clonotype within a subject using cdr3_nt, v_gene, and j_gene.
