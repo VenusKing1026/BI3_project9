@@ -28,6 +28,24 @@ This is a coursework research prototype. Keep the main algorithm clear and direc
 
 The current proposal source is 00_proposal/latex/main_algorithm.tex. The Word drafts are retained as source material and should not be edited when working on the LaTeX proposal. Course handouts are in 02_note/handout/.
 
+## Run and plot detected change points
+
+From `01_project/src/` in Python:
+
+```python
+from pipeline import run_pipeline
+from plot import plot_trajectory
+
+results = run_pipeline("../data/real data/real data", penalty=1, penalty_mode="linear")
+figure = plot_trajectory(results, output="top_change_points.png")
+```
+
+Pass `output="change_points.csv"` to `run_pipeline` to also export the change-point table.
+The plot selects clones from the five change points with the largest absolute
+log2 fold change among those with a Fisher-based BH-adjusted p-value at or below
+0.05. Each selected clone gets one panel showing all its change points.
+Change points with an undefined fold change are omitted from the ranking.
+
 ## Planned Work Areas
 
 - Simulation: generate trajectories with known change points, sampling depths, and compositional effects.

@@ -2,38 +2,19 @@
 
 import argparse
 import csv
-from math import comb, isfinite
+from math import isfinite
 from pathlib import Path
 
 import numpy as np
 from scipy.special import xlogy
-from scipy.stats import fisher_exact
 from statsmodels.stats.multitest import multipletests
 
-from pipeline import CSV_COLUMNS, add_penalty_arguments, fit_clonotype, run_pipeline
+from pipeline import (CSV_COLUMNS, add_penalty_arguments, fisher_p_values,
+                      fit_clonotype, iter_pipeline_results)
 from cost import pooled_binomial_cost
 
 
 CLONE_KEY = ("subject_id", "cdr3_nt", "v_gene", "j_gene")
-
-
-def fisher_p_values(counts, totals, _penalty, positions, _interval_cost):
-    """Compare adjacent DP segments and adjust for the change-point search."""
-    boundaries = [0, *sorted(positions), len(counts)]
-    comparisons = comb(len(counts) + 1, 3)
-    p_values = []
-
-    for left, point, right in zip(boundaries[:-2], boundaries[1:-1], boundaries[2:]):
-        left_count, right_count = sum(counts[left:point]), sum(counts[point:right])
-        left_total, right_total = sum(totals[left:point]), sum(totals[point:right])
-        table = [
-            [left_count, left_total - left_count],
-            [right_count, right_total - right_count],
-        ]
-        raw_p = fisher_exact(table, alternative="two-sided").pvalue
-        p_values.append(min(1.0, comparisons * raw_p))
-
-    return p_values
 
 
 def _improvement(counts, totals, positions):
@@ -117,9 +98,10 @@ def run_statistics(dataset_dir, *, penalty, penalty_mode="fixed", method="bootst
     )
     rows = []
 
-    for result in run_pipeline(
+    for result in iter_pipeline_results(
         dataset_dir, penalty=penalty, penalty_mode=penalty_mode, test_points=test_points
     ):
+        result.pop("trajectory")
         points = result.pop("change_points")
         for point in points:
             p_value = point.pop("p_value_global_null")

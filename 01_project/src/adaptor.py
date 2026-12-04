@@ -7,7 +7,7 @@ import pandas as pd
 
 
 CLONOTYPE_COLUMNS = ["cdr3_nt", "v_gene", "j_gene"]
-SERIES_COLUMNS = ["sample_id", "visit_order", "simulated_day", "count", "sample_total"]
+SERIES_COLUMNS = ["sample_id", "visit_order", "count", "sample_total"]
 
 
 def iter_clonotype_series(
@@ -26,8 +26,6 @@ def iter_clonotype_series(
         sep="\t",
         dtype={"subject_id": str, "sample_id": str, "sample_total": "Int64"},
     )
-    if "simulated_day" not in visits:
-        visits["simulated_day"] = visits["visit_order"]
     counts = pd.read_csv(
         dataset_dir / "clonotype_counts.tsv",
         sep="\t",
