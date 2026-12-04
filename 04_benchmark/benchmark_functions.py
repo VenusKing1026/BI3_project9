@@ -2,12 +2,29 @@
 from collections import Counter
 from functools import lru_cache
 from hashlib import sha256
-from itertools import groupby
-from math import inf, isfinite, nextafter
+from itertools import accumulate, combinations, groupby
+from math import fsum, inf, isfinite, log, log1p, nextafter
 from numbers import Integral
+from random import Random
+from statistics import median, quantiles
+from time import perf_counter
+import tracemalloc
 
 def ratio(numerator, denominator):
     return numerator / denominator if denominator else None
+
+
+def adjacent_scores(record, clone):
+    """Yield visit and symmetric adjacent FC with Jeffreys-smoothed frequencies."""
+    previous = None
+    previous_count = None
+    for visit, sample, depth in zip(record["observed_visits"], record["sample_counts"], record["sample_totals"]):
+        count = sample.get(clone, 0)
+        frequency = (count + 0.5) / (depth + 1)
+        if previous is not None:
+            score = max(frequency / previous, previous / frequency)
+            yield visit, 1.0 if count == previous_count == 0 else score
+        previous, previous_count = frequency, count
 
 
 def detection_metrics(labels, calls):
@@ -23,30 +40,6 @@ def detection_metrics(labels, calls):
                 fpr=ratio(fp, fp + tn))
 
 
-def fold_change(counts, sample_totals, *, pseudocount=0.5):
-    """Return per-timepoint ratios and the strongest two-point sustained ratio.
-
-    With zero baseline count, substitute pseudocount / baseline depth.
-    A series without two post-baseline observations gets sustained score 0.
-    """
-    if len(counts) != len(sample_totals) or len(counts) == 0:
-        raise ValueError("Expected paired, nonempty counts and sample totals")
-    if not isfinite(pseudocount) or pseudocount <= 0:
-        raise ValueError("Expected a positive finite pseudocount")
-    for count, total in zip(counts, sample_totals):
-        if not isinstance(count, Integral) or not isinstance(total, Integral) or total <= 0 or not 0 <= count <= total:
-            raise ValueError("Expected integer counts with 0 <= count <= positive total")
-
-    baseline = (int(counts[0]) or pseudocount) / int(sample_totals[0])
-    ratios = (1.0, *(int(count) / int(total) / baseline
-                     for count, total in zip(counts[1:], sample_totals[1:])))
-    sustained = max((min(a, b) for a, b in zip(ratios[1:], ratios[2:])), default=0.0)
-    return ratios, sustained
-
-
-
-
-
 @lru_cache(maxsize=65536)
 def raw_fisher(x, y, baseline, later):
     from scipy.stats import fisher_exact
@@ -54,17 +47,17 @@ def raw_fisher(x, y, baseline, later):
 
 
 def pairwise_raw(record):
-    """Yield eligible raw Fisher comparisons and the observed pair universe."""
+    """Yield eligible raw Fisher comparisons and the right-hand visit."""
     samples, totals = record["sample_counts"], record["sample_totals"]
     baseline = totals[0] // 2
     if baseline <= 0:
         raise ValueError("Rescaled baseline depth must be positive")
-    for follow, depth in zip(samples[1:], totals[1:]):
+    for visit, follow, depth in zip(record["observed_visits"][1:], samples[1:], totals[1:]):
         union = {c for sample in (samples[0], follow) for c, x in sample.items() if x}
         for clone in union:
             x, y = samples[0].get(clone, 0), follow.get(clone, 0)
             if y and x * depth <= y * baseline:
-                yield clone, raw_fisher(x, y, baseline, depth), len(union)
+                yield clone, raw_fisher(x, y, baseline, depth), visit
 
 
 def clonetrack_style(record):
@@ -76,15 +69,12 @@ def clonetrack_style(record):
 
 
 def _fold_scores(repertoire):
-    samples, totals = repertoire["sample_counts"], repertoire["sample_totals"]
-    return {
-        clone: fold_change([sample.get(clone, 0) for sample in samples], totals)[1]
-        for clone in repertoire["labels"]
-    }
+    return {clone: max((score for _, score in adjacent_scores(repertoire, clone)), default=1.0)
+            for clone in repertoire["labels"]}
 
 
 METHODS = {
-    "fold_change": (_fold_scores, True, lambda score: score >= 2),
+    "adjacent_fc": (_fold_scores, True, lambda score: score > 1),
     "clonetrack_style": (clonetrack_style, False, lambda score: score < 1),
 }
 
@@ -181,7 +171,148 @@ def evaluate_baselines(tuning, held_out, target_fpr):
             labels = list(row["labels"].values())
             scores = aligned(row)
             calls = [call(score, row, clone) for clone, score in zip(row["labels"], scores)]
-            results.append(dict(condition=row["condition"], **detection_metrics(labels, calls)))
+            first_visit = {}
+            positives = {clone for clone, flag in zip(row["labels"], calls) if flag and row["labels"][clone]}
+            if name == "adjacent_fc":
+                for clone in positives:
+                    first_visit[clone] = next(visit for visit, score in adjacent_scores(row, clone)
+                                              if predict(score, threshold, eligible=allowed(score)))
+            elif positives:
+                for clone, score, visit in pairwise_raw(row):
+                    if clone in positives and predict(score, threshold, higher_is_positive=False,
+                                                      eligible=allowed(score)):
+                        first_visit.setdefault(clone, visit)
+            results.append(dict(condition=row["condition"], subject=row["replicate_id"],
+                                first_visit=first_visit, **detection_metrics(labels, calls)))
         output[name] = dict(replicates=results, threshold=threshold,
                             tie_probability=tie_probability, tuning_fpr=actual_tuning)
     return output
+
+
+def optimal_partitions(counts, sample_totals, penalty, *, min_length=1, atol=1e-10):
+    """Return (best objective, optimal boundaries), using zero-based segment starts."""
+    size = len(counts)
+    if len(sample_totals) != size or not 1 <= size <= 12:
+        raise ValueError("Expected 1 to 12 paired observations")
+    if not isinstance(min_length, Integral) or not 1 <= min_length <= size:
+        raise ValueError("Invalid minimum segment length")
+    if not isfinite(penalty) or penalty < 0 or not isfinite(atol) or atol < 0:
+        raise ValueError("Penalty and tolerance must be finite and nonnegative")
+    for count, total in zip(counts, sample_totals):
+        if not isinstance(count, Integral) or not isinstance(total, Integral) or not 0 <= count <= total or total <= 0:
+            raise ValueError("Expected integer counts with 0 <= count <= positive total")
+    counts = tuple(map(int, counts))
+    sample_totals = tuple(map(int, sample_totals))
+    scores = {}
+    for start in range(size):
+        for stop in range(start + min_length, size + 1):
+            successes = sum(counts[start:stop])
+            depth = sum(sample_totals[start:stop])
+            if successes in (0, depth):
+                scores[start, stop] = 0.0
+            elif successes <= depth // 2:
+                frequency = successes / depth
+                scores[start, stop] = successes * log(frequency) + (depth - successes) * log1p(-frequency)
+            else:
+                failures = depth - successes
+                frequency = failures / depth
+                scores[start, stop] = successes * log1p(-frequency) + failures * log(frequency)
+
+    objectives = []
+    for changes in range(size // min_length):
+        for cuts in combinations(range(1, size), changes):
+            edges = (0, *cuts, size)
+            segments = tuple(zip(edges, edges[1:]))
+            if all(segment in scores for segment in segments):
+                objective = fsum(scores[segment] for segment in segments) - changes * penalty
+                objectives.append((cuts, objective))
+
+    best = max(objective for _, objective in objectives)
+    return best, tuple(cuts for cuts, objective in objectives if best - objective <= atol)
+
+
+def check_dp(counts, sample_totals, penalty, boundaries, objective, *, min_length=1, atol=1e-10):
+    """Check one DP result after converting its boundaries to segment starts."""
+    best, partitions = optimal_partitions(
+        counts, sample_totals, penalty, min_length=min_length, atol=atol
+    )
+    return abs(objective - best) <= atol and tuple(boundaries) in partitions
+
+
+def verify_dp(fit_dp, *, random_cases=50, seed=0, min_length=1, atol=1e-10):
+    """Compare a DP callback returning (objective, boundaries) with the oracle."""
+    if not isinstance(min_length, Integral) or not 1 <= min_length <= 12:
+        raise ValueError("Expected a minimum length between 1 and 12")
+    if not isinstance(random_cases, Integral) or random_cases < 0:
+        raise ValueError("Expected a nonnegative integer number of random cases")
+    cases = [
+        ("zero", (0, 0, 0), (9, 10, 12), 0),
+        ("all_successes", (9, 10, 12), (9, 10, 12), 1),
+        ("constant_frequency", (1, 3, 2, 4), (10, 30, 20, 40), 1),
+        ("sustained_step", (1, 1, 10, 10), (20, 20, 20, 20), 2),
+        ("multiple_steps", (1, 1, 10, 10, 1, 1), (20,) * 6, 2),
+        ("missing_interior_sample", (1, 2, 8, 9), (10, 20, 10, 10), 2),
+    ]
+    random = Random(seed)
+    for index in range(random_cases):
+        totals = tuple(random.randint(1, 100) for _ in range(random.randint(min_length, 12)))
+        counts = tuple(random.randint(0, depth) for depth in totals)
+        cases.append((f"random_{index}", counts, totals, random.choice((0, 0.5, 2, 10))))
+
+    rows = []
+    for name, counts, totals, penalty in cases:
+        if len(counts) < min_length:
+            continue
+        best, optimal = optimal_partitions(counts, totals, penalty, min_length=min_length, atol=atol)
+        objective, boundaries = fit_dp(counts, totals, penalty, min_length=min_length)
+        boundaries = tuple(boundaries)
+        rows.append(dict(case=name, counts=counts, sample_totals=totals, penalty=penalty,
+                         oracle_objective=best, dp_objective=objective,
+                         dp_boundaries=boundaries, objective_agrees=abs(objective - best) <= atol,
+                         boundaries_optimal=boundaries in optimal))
+    return rows
+
+
+def time_stage(operation, *, repeats=30, measure_memory=False):
+    """Return seconds and optional peak traced Python bytes for a fresh call."""
+    if repeats < 2:
+        raise ValueError("At least two timed repetitions are required")
+    operation()
+    samples = []
+    for _ in range(repeats):
+        start = perf_counter()
+        operation()
+        samples.append(perf_counter() - start)
+    q1, _, q3 = quantiles(samples, n=4, method="inclusive")
+    peak = None
+    if measure_memory:
+        if tracemalloc.is_tracing():
+            raise RuntimeError("Memory tracing is already active")
+        tracemalloc.start()
+        try:
+            operation()
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+    return dict(repeats=repeats, median_seconds=median(samples), q1_seconds=q1,
+                q3_seconds=q3, peak_python_bytes=peak)
+
+def dp_fit(find_change_point, counts, totals, penalty, *, min_length=1):
+    """Run the supplied DP recurrence with pooled binomial segment costs."""
+    if min_length != 1:
+        raise ValueError("The team DP uses a minimum segment length of one")
+    count_prefix = list(accumulate(counts, initial=0))
+    depth_prefix = list(accumulate(totals, initial=0))
+
+    def cost(_, start, end):
+        count = count_prefix[end] - count_prefix[start]
+        depth = depth_prefix[end] - depth_prefix[start]
+        if count in (0, depth):
+            return 0.0
+        frequency = count / depth
+        return -(count * log(frequency) + (depth - count) * log1p(-frequency))
+
+    cuts = find_change_point(counts, cost, penalty=penalty)
+    edges = [0, *cuts, len(counts)]
+    objective = -fsum(cost(counts, left, right) for left, right in zip(edges, edges[1:]))
+    return objective - penalty * len(cuts), cuts
