@@ -26,6 +26,8 @@ def iter_clonotype_series(
         sep="\t",
         dtype={"subject_id": str, "sample_id": str, "sample_total": "Int64"},
     )
+    if "simulated_day" not in visits:
+        visits["simulated_day"] = visits["visit_order"]
     counts = pd.read_csv(
         dataset_dir / "clonotype_counts.tsv",
         sep="\t",
