@@ -1,14 +1,7 @@
-"""Reproduce the published Project 9 synthetic TCR training tables.
+"""Generate the Project 9 training and held-out test cohorts with NumPy 2.2.4.
 
-Requires Python 3 and NumPy 2.2.4 (the version used for the published data).
-No GEO download is needed; only the nine reference sample depths are embedded.
-
-Install: python -m pip install numpy==2.2.4
-Run:     python generate_simulated_data.py --output ./simulated_data
-
-The train/ directory contains samples.tsv, clonotype_counts.tsv, truth.tsv,
-change_points.tsv, and benchmark_manifest.tsv. Simulated clonotype keys
-are deterministic placeholders. Use subject_id as part of the clone key.
+Run python generate_simulated_data.py --output ./simulated [--split train|test|both].
+Each split has five TSV files. The nine reference depths are embedded.
 """
 
 import argparse
@@ -27,10 +20,13 @@ N_CLONES = 1000
 N_VISITS = 9
 MASTER_SEED = 20261126
 DEPTH = [9822, 7513, 9516, 7961, 6681, 2571, 8304, 8473, 7332]
-# Historical seed batches preserve the IDs and draws of the published data.
-SEED_BATCHES = ((1, "dev", 8), (2, "validation", 8))
-EXPECTED_REPEATS = 16
+REPEATS = {"train": 8, "test": 20}
 MISSING_SEED = 20261201
+# Keep the original training records' missing visits, in repeat order.
+TRAIN_MISSING = {
+    "missing_one_varied": [(5,), (5,), (8,), (4,), (6,), (4,), (5,), (2,)],
+    "missing_two_varied": [(7, 8), (2, 3), (4, 5), (6, 7), (7, 8), (4, 5), (2, 3), (5, 6)],
+}
 MISSING_PLANS = {
     "missing_one_varied": [(visit,) for visit in range(2, 9)],
     "missing_two_varied": [(visit, visit + 1) for visit in range(2, 8)],
@@ -115,7 +111,7 @@ def repertoire(family, seed):
     return frequencies, labels, None
 
 def draw(freq, seed, depths, dispersed):
-    """Sample each visit with sequential binomial draws, optionally overdispersed."""
+    """Sample each visit using multinomial or Dirichlet-multinomial counts."""
     rng = np.random.default_rng(seed)
     observed = []
     for p, n in zip(freq, depths):
@@ -124,18 +120,7 @@ def draw(freq, seed, depths, dispersed):
             fluctuating = np.zeros_like(p)
             fluctuating[positive] = rng.dirichlet(p[positive] * 2000)
             p = fluctuating
-        # Sequential conditional binomials preserve the fixed visit total while
-        # yielding the same joint count model as multinomial sampling.
-        counts = np.zeros_like(p, dtype=int)
-        remaining = n
-        remaining_probability = 1.0
-        for i, probability in enumerate(p[:-1]):
-            conditional_probability = (probability / remaining_probability
-                                       if remaining_probability > 0 else 0.0)
-            counts[i] = rng.binomial(remaining, conditional_probability)
-            remaining -= counts[i]
-            remaining_probability -= probability
-        counts[-1] = remaining
+        counts = rng.multinomial(n, p)
         assert counts.sum() == n and np.all(counts[p == 0] == 0)
         observed.append(counts)
     return observed
@@ -150,7 +135,7 @@ def write_subject(w, split, subject, arm, pair, seed, draw_seed, data):
     days = IRREGULAR_DAYS if irregular else list(range(0, 63, 7))
     w["benchmark_manifest"].writerow([subject, split, name, pair, seed, draw_seed, depth_mode,
                                       ",".join(str(i+1) for i in missing),
-                                      "dirichlet_multinomial_c2000" if dispersed else "binomial_sequential", N_CLONES])
+                                      "dirichlet_multinomial_c2000" if dispersed else "multinomial", N_CLONES])
     changes = np.vstack([np.zeros(N_CLONES, dtype=bool), np.abs(np.diff(frequencies, axis=0)) > 1e-12])
     assert np.all(~changes[:, [i for i, label in enumerate(labels) if label[0] == "stable_background"]])
     usable = [i for i in range(N_VISITS) if i not in missing]
@@ -194,19 +179,23 @@ def append_varied_missing(folder, split):
     The three source tables are read at their original length before appending
     to the same files. Each lookup selects only the original complete cases.
     """
-    repeats = EXPECTED_REPEATS
+    repeats = REPEATS[split]
     base = {r["subject_id"]: r for r in lines(folder, "benchmark_manifest") if r["condition"] == "mixed_ctms"}
     assert len(base) == repeats
     specs = defaultdict(list)
     metadata = []
     for arm_id, (condition, options) in enumerate(MISSING_PLANS.items()):
-        rng = random.Random(MISSING_SEED + arm_id)
-        available = options.copy()
-        rng.shuffle(available)
-        assignments = (available * (repeats // len(available) + 1))[:repeats]
-        rng.shuffle(assignments)
-        frequencies = Counter(assignments)
-        assert len(frequencies) == len(options) and max(frequencies.values()) - min(frequencies.values()) <= 1
+        if split == "train":
+            assignments = TRAIN_MISSING[condition]
+            frequencies = Counter(assignments)
+        else:
+            rng = random.Random(MISSING_SEED + 100 + arm_id)
+            available = options.copy()
+            rng.shuffle(available)
+            assignments = (available * (repeats // len(available) + 1))[:repeats]
+            rng.shuffle(assignments)
+            frequencies = Counter(assignments)
+            assert len(frequencies) == len(options) and max(frequencies.values()) - min(frequencies.values()) <= 1
         print(split, condition, sorted(frequencies.items()), flush=True)
         for old, gap in zip(sorted(base), assignments):
             new = old.replace("mixed_ctms", condition)
@@ -299,39 +288,43 @@ def write_base_tables(folder, split):
             writers[name] = csv.writer(stream, delimiter="\t", lineterminator="\n")
             writers[name].writerow(header)
 
-        for batch_id, label, repeats in SEED_BATCHES:
-            for repeat in range(1, repeats + 1):
-                batch_seed = MASTER_SEED + batch_id * 1_000_000 + repeat * 1_000
-                families = {}
-                for index, family in enumerate(("null", "mixed", "compositional"), start=1):
-                    seed = batch_seed + index * 100
-                    families[family] = seed, repertoire(family, seed)
-                for arm in ARMS:
-                    name, family, depth_mode, _, _, dispersed = arm
-                    seed, data = families[family]
-                    sampling_offset = 3 if dispersed else 2 if depth_mode == "ctms" else 1
-                    write_subject(
-                        writers, split, f"{label}_{name}_{repeat:02}", arm,
-                        f"{label}_{family}_{repeat:02}", seed, seed + sampling_offset, data,
-                    )
+        for repeat in range(1, REPEATS[split] + 1):
+            # Preserve the seeds from the original validation and test cohorts.
+            seed_block = 2 if split == "train" else 3
+            batch_seed = MASTER_SEED + seed_block * 1_000_000 + repeat * 1_000
+            families = {}
+            for index, family in enumerate(("null", "mixed", "compositional"), start=1):
+                seed = batch_seed + index * 100
+                families[family] = seed, repertoire(family, seed)
+            for arm in ARMS:
+                name, family, depth_mode, _, _, dispersed = arm
+                seed, data = families[family]
+                sampling_offset = 3 if dispersed else 2 if depth_mode == "ctms" else 1
+                write_subject(
+                    writers, split, f"{split}_{name}_{repeat:02}", arm,
+                    f"{split}_{family}_{repeat:02}", seed, seed + sampling_offset, data,
+                )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--output", type=Path, required=True, help="Directory for the generated TSVs")
-    parser.add_argument("--split", choices=("train",), default="train", help="Generate the training cohort")
+    parser.add_argument("--split", choices=("train", "test", "both"), default="both")
     args = parser.parse_args()
-    destination = args.output / args.split
-    if destination.exists():
-        parser.error(f"{destination} already exists. Choose a fresh output directory.")
+    splits = list(REPEATS) if args.split == "both" else [args.split]
+    for split in splits:
+        if (args.output / split).exists():
+            parser.error(f"{args.output / split} already exists. Choose a fresh output directory.")
     args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".simulation-", dir=args.output) as staging:
-        folder = Path(staging) / args.split
-        folder.mkdir()
-        write_base_tables(folder, args.split)
-        append_varied_missing(folder, args.split)
-        folder.rename(destination)
-    print(f"Wrote {destination}")
+        for split in splits:
+            folder = Path(staging) / split
+            folder.mkdir()
+            write_base_tables(folder, split)
+            append_varied_missing(folder, split)
+        for split in splits:
+            (Path(staging) / split).rename(args.output / split)
+            print(f"Wrote {args.output / split}")
 
 
 if __name__ == "__main__":
